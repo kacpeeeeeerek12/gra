@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Runner — Miasto nocą</title>
+  <style>
+    html,body{margin:0;height:100%;background:#0b1220;overflow:hidden;font-family:monospace}
+    canvas{display:block;width:100vw;height:100vh;image-rendering:pixelated;}
+    .menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:10}
+    .pixel-btn{background:#fff;color:#000;border:6px solid #000;padding:20px 44px;font-size:28px;font-weight:700;cursor:pointer;user-select:none;outline:none;box-shadow:0 0 0 4px #fff inset}
+    .pixel-btn:active{transform:translate(2px,2px)}
+    body *:not(canvas):not(.menu):not(.menu *){display:none}
+  </style>
+</head>
+<body>
+<canvas id="game" width="800" height="400"></canvas>
+<div class="menu" id="menu">
+  <button id="playBtn" class="pixel-btn">GRAJ</button>
+</div>
+<script>
+const canvas=document.getElementById('game');
+const ctx=canvas.getContext('2d');
+ctx.imageSmoothingEnabled=false;
+const W=canvas.width,H=canvas.height;
+
+let game={running:false,paused:false,score:0,coins:0,speed:4,time:0,highscore:Number(localStorage.getItem('runner_highscore')||0),difficultyTimer:0};
+let player={x:80,y:H-80,w:28,h:40,vy:0,jumpPower:-11,grounded:true};
+const groundY=H-40;
+let obstacles=[],coins=[];
+
+// tło - budynki w tle (poruszają się bardzo wolno)
+let buildings=[];
+for(let i=0;i<25;i++){buildings.push({x:i*64 + rand(-20,20),w:rand(30,64),h:rand(60,220)})}
+
+// wczytaj obraz postaci (plik "hailie.png" powinien być w tym samym folderze)
+const playerImg=new Image(); playerImg.src='hailie.png'; let playerImgLoaded=false; playerImg.onload=()=>{ playerImgLoaded=true };
+
+function rand(min,max){return Math.random()*(max-min)+min}
+function spawnObstacle(){const h=Math.round(rand(18,48));obstacles.push({x:W+20,y:groundY-h,w:Math.round(rand(18,36)),h:h,passed:false});}
+function spawnCoin(){const size=12;const y=groundY-16;coins.push({x:W+20,y:y,r:size/2,collected:false});}
+function rectsOverlap(a,b){return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y}
+function rectCircleOverlap(rect,circle){const cx=circle.x;const cy=circle.y;const r=circle.r;const nx=Math.max(rect.x,Math.min(cx,rect.x+rect.w));const ny=Math.max(rect.y,Math.min(cy,rect.y+rect.h));const dx=nx-cx;const dy=ny-cy;return(dx*dx+dy*dy)<=r*r}
+
+window.addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();tryJump()}if(e.code==='KeyP'){togglePause()}if(e.code==='KeyR'){restart()}})
+window.addEventListener('touchstart',e=>{e.preventDefault();tryJump()},{passive:false})
+canvas.addEventListener('click',()=>{tryJump();if(!game.running)startGame()})
+function tryJump(){if(!game.running||game.paused||!player.grounded)return;player.vy=player.jumpPower;player.grounded=false}
+function startGame(){document.getElementById('menu').style.display='none';restart();game.running=true}
+function restart(){obstacles=[];coins=[];game.score=0;game.coins=0;game.time=0;game.speed=4;game.running=true;player.y=groundY-player.h;player.vy=0;player.grounded=true}
+function togglePause(){game.paused=!game.paused}
+
+let last=performance.now();function loop(now){const dt=(now-last)/1000;last=now;if(game.running&&!game.paused)update(dt);render();requestAnimationFrame(loop)}requestAnimationFrame(loop)
+
+function update(dt){game.time+=dt;game.difficultyTimer+=dt;if(game.difficultyTimer>8){game.difficultyTimer=0;game.speed+=0.4}
+if(Math.random()<0.015+Math.min(game.time/600,0.05))spawnObstacle();
+if(Math.random()<0.02+Math.min(game.time/400,0.05))spawnCoin();
+player.vy+=30*dt;player.y+=player.vy;if(player.y+player.h>=groundY){player.y=groundY-player.h;player.vy=0;player.grounded=true}
+for(let o of obstacles)o.x-=game.speed;for(let c of coins)c.x-=game.speed
+obstacles=obstacles.filter(o=>o.x+o.w>-50);coins=coins.filter(c=>c.x+c.r>-50&&!c.collected)
+for(let o of obstacles){if(rectsOverlap(player,o)){gameOver()}else if(!o.passed&&o.x+o.w<player.x){o.passed=true;game.score+=5}}
+for(let c of coins){if(!c.collected&&rectCircleOverlap(player,c)){c.collected=true;game.coins+=1;game.score+=10;playBling()}}
+game.score+=dt*2
+// przesuwanie budynków w tle bardzo wolno (teraz jeszcze wolniej)
+for(let b of buildings){b.x-=0.12; if(b.x + b.w < 0) b.x = W + rand(0,200)}
+}
+
+function gameOver(){game.running=false;const final=Math.floor(game.score);if(final>game.highscore){game.highscore=final;localStorage.setItem('runner_highscore',final)}document.getElementById('menu').style.display='flex'}
+
+// Dźwięk "bling bling" przy zebraniu monety - krótki arpeggio / shiny tone
+let audioCtx;
+function playBling(){try{
+  if(!audioCtx) audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+  const now=audioCtx.currentTime;
+  const freqs=[1100,1400,1800];
+  for(let i=0;i<freqs.length;i++){
+    const o=audioCtx.createOscillator(); const g=audioCtx.createGain();
+    o.type='triangle'; o.frequency.value=freqs[i];
+    g.gain.value=0.0018; // overall volume
+    o.connect(g); g.connect(audioCtx.destination);
+    // envelope
+    g.gain.setValueAtTime(0, now + i*0.03);
+    g.gain.linearRampToValueAtTime(0.006, now + i*0.03 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + i*0.03 + 0.18);
+    o.start(now + i*0.03);
+    o.stop(now + i*0.03 + 0.22);
+  }
+}catch(e){/* audio może być zablokowane w niektórych przeglądarkach */}}
+
+function render(){ctx.clearRect(0,0,W,H);
+// niebo i księżyc
+ctx.fillStyle='#07101b';ctx.fillRect(0,0,W,H);
+ctx.fillStyle='#ffffff';ctx.beginPath();ctx.arc(W-100,80,24,0,Math.PI*2);ctx.fill();
+// gwiazdki
+for(let s=0;s<40;s++){ctx.fillStyle='#cfe7ff';ctx.fillRect((s*37 + (game.time*5))%W, (s*23)%120, 2,2)}
+
+// budynki w tle
+for(let b of buildings){ctx.fillStyle='#0d1c2a';ctx.fillRect(Math.round(b.x),H-Math.round(b.h)-40,Math.round(b.w),Math.round(b.h));ctx.fillStyle='#ffeaa0';for(let j=0;j<b.h;j+=16){ctx.fillRect(Math.round(b.x)+8,H-Math.round(b.h)-40+j,4,4)}}
+
+// ulica z równymi białymi paskami (teraz stałe paski przesuwające się zgodnie z prędkością)
+ctx.fillStyle='#0f2433';ctx.fillRect(0,groundY,W,H-groundY);
+const stripeW = 24; const gap = 16; const offset = Math.floor((game.time * game.speed * 10) % (stripeW + gap));
+for(let i=- (stripeW+gap); i<W + stripeW; i += stripeW + gap){ctx.fillStyle='#ffffff';ctx.fillRect(i - offset, groundY+14, stripeW, 6)}
+
+// monety na ziemi
+for(let c of coins){if(c.collected)continue;const r=c.r;ctx.fillStyle='#ffd24a';for(let yy=-r;yy<r;yy+=4){for(let xx=-r;xx<r;xx+=4){if(xx*xx+yy*yy<=r*r)ctx.fillRect(Math.round(c.x+xx),Math.round(c.y+yy),4,4)}}ctx.fillStyle='#fff7d0';ctx.fillRect(c.x-2,c.y-6,6,3)}
+
+// przeszkody
+for(let o of obstacles){ctx.fillStyle='#ff6b6b';for(let yy=0;yy<o.h;yy+=4){for(let xx=0;xx<o.w;xx+=4){ctx.fillRect(Math.round(o.x+xx),Math.round(o.y+yy),4,4)}}ctx.fillStyle='rgba(0,0,0,0.06)';ctx.fillRect(o.x,o.y+o.h-6,o.w,6)}
+
+// gracz - użyj pliku hailie.png jeśli dostępny, inaczej rysuj pixelową wersję
+if(playerImgLoaded){
+  // rysujemy bez wygładzania, zachowując pixelowy charakter
+  ctx.drawImage(playerImg, Math.round(player.x), Math.round(player.y), player.w, player.h);
+}else{
+  drawPlayerPixel(player.x,player.y,player.w,player.h);
+}
+
+// HUD (METRY zamiast WYNIK)
+ctx.fillStyle='#ffffff';ctx.font='10px monospace';ctx.textAlign='left';ctx.fillText('METRY: '+Math.floor(game.score),8,14);ctx.fillText('MONETY: '+game.coins,8,28);ctx.fillText('REKORD: '+game.highscore,8,42);
+
+// overlay menu przy pauzie/koncu (menu HTML jest pokazywane nad canvasem)
+}
+
+function drawPlayerPixel(x,y,w,h){const pattern=['..xxx','.xxxxx','xxxxxx','xx.xx.','.xxxx.'];const cell=Math.floor(h/pattern.length);for(let ry=0;ry<pattern.length;ry++){for(let rx=0;rx<pattern[ry].length;rx++){if(pattern[ry][rx]==='x'){ctx.fillStyle='#79c2ff';ctx.fillRect(Math.round(x+rx*cell),Math.round(y+ry*cell),cell,cell)}}}ctx.fillStyle='#3bff99';ctx.fillRect(Math.round(x+cell*3.3),Math.round(y+cell*0.9),Math.max(2,Math.round(cell*0.6)),Math.max(2,Math.round(cell*0.6)));ctx.fillStyle='#ffd24a';ctx.fillRect(Math.round(x+cell*4.5),Math.round(y+cell*2.4),Math.max(3,Math.round(cell*0.7)),Math.max(3,Math.round(cell*0.7)))}
+
+function resizeCanvasToDisplay(){canvas.style.width=window.innerWidth+'px';canvas.style.height=window.innerHeight+'px'}
+window.addEventListener('resize',resizeCanvasToDisplay);resizeCanvasToDisplay();
+document.getElementById('playBtn').addEventListener('click',()=>{startGame()});
+</script>
+</body>
+</html>
